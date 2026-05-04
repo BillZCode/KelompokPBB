@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Quiz & Ladders: IPS Edition</title>
+    <style>
+        :root {
+            --primary: #2563eb;
+            --success: #16a34a;
+            --danger: #dc2626;
+            --dark: #1e293b;
+        }
+
+        body { 
+            font-family: 'Segoe UI', system-ui, sans-serif; 
+            display: flex; flex-direction: column; align-items: center; 
+            background: #f1f5f9; margin: 0; padding: 20px;
+            min-height: 100vh;
+        }
+        
+        #game-container { display: flex; flex-wrap: wrap; gap: 30px; justify-content: center; margin-top: 20px; }
+
+        /* Board 5x4 (20 Cells) */
+        #board {
+            display: grid;
+            grid-template-columns: repeat(5, 80px);
+            grid-template-rows: repeat(4, 80px);
+            border: 4px solid var(--dark);
+            background: #fff;
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1);
+            position: relative;
+        }
+        .cell {
+            width: 80px; height: 80px;
+            border: 1px solid #e2e8f0;
+            display: flex; align-items: center; justify-content: center;
+            font-weight: bold; position: relative;
+            box-sizing: border-box;
+        }
+        .cell:nth-child(odd) { background: #f8fafc; }
+        .special-up { color: var(--success); }
+        .special-down { color: var(--danger); }
+
+        /* Players */
+        .pawn {
+            width: 26px; height: 26px;
+            border-radius: 50%; border: 2px solid white;
+            position: absolute; transition: all 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+            z-index: 10; box-shadow: 0 2px 4px rgba(0,0,0,0.2);
+            margin-top: -13px; margin-left: -13px;
+        }
+        #p1-pawn { background: var(--primary); }
+        #p2-pawn { background: var(--danger); }
+
+        /* UI Controls */
+        #controls { width: 380px; padding: 20px; background: white; border-radius: 12px; border: 1px solid #e2e8f0; display: flex; flex-direction: column; align-items: center; text-align: center; }
+        .hidden { display: none !important; }
+        button { 
+            width: 100%; padding: 12px; margin-top: 10px; cursor: pointer;
+            background: var(--primary); color: white; border: none; border-radius: 6px;
+            font-weight: 600;
+        }
+        button:disabled { background: #94a3b8; cursor: not-allowed; }
+
+        #options-container { width: 100%; margin-top: 15px; display: grid; gap: 8px; }
+        .option-btn {
+            background: #f8fafc; color: #334155; border: 1px solid #e2e8f0;
+            text-align: left; padding: 12px; font-size: 0.9rem; font-weight: 500;
+        }
+        .option-btn:hover { background: #f1f5f9; border-color: var(--primary); }
+
+        #question-box { width: 100%; margin-top: 20px; padding: 15px; border-radius: 8px; background: #f0f7ff; border: 1px solid #bfdbfe; box-sizing: border-box;}
+        #status { font-size: 1.2rem; font-weight: bold; margin-bottom: 10px; }
+        #q-count { font-size: 0.8rem; color: #64748b; margin-top: 5px;}
+
+        /* Dice Animation */
+        #dice-zone { width: 100%; display: flex; flex-direction: column; align-items: center; }
+        .dice-wrapper { perspective: 600px; margin: 20px 0; display: none; }
+        .dice {
+            width: 60px; height: 60px; position: relative; transform-style: preserve-3d;
+            font-size: 3rem; display: flex; align-items: center; justify-content: center;
+            background: white; border-radius: 10px; border: 2px solid #ddd;
+            box-shadow: 0 5px 15px rgba(0,0,0,0.2); color: #333;
+        }
+        .rolling { animation: rollingAnimate 0.8s linear; }
+        @keyframes rollingAnimate {
+            0% { transform: rotateX(0deg) rotateY(0deg); }
+            100% { transform: rotateX(720deg) rotateY(1440deg); }
+        }
+    </style>
+</head>
+<body>
+
+    <div id="status">🔵 Giliran Pemain 1</div>
+
+    <div id="game-container">
+        <div id="board"></div>
+
+        <div id="controls">
+            <div id="setup-zone">
+                <button id="start-btn">Ambil Pertanyaan</button>
+                <div id="q-count">Sisa Soal: 40</div>
+            </div>
+
+            <div id="question-box" class="hidden">
+                <strong style="display:block; margin-bottom: 8px; color: var(--primary);">Tantangan Soal:</strong>
+                <p id="question-text" style="margin: 0; font-size: 1rem; line-height: 1.5; font-weight: 500;"></p>
+                <div id="options-container"></div>
+            </div>
+
+            <div id="dice-zone" class="hidden">
+                <p style="color: var(--success); font-weight: bold; margin: 0 0 10px 0;">✓ Jawaban Benar! Silakan Kocok Dadu.</p>
+                <button id="roll-btn" style="background: var(--success);">🎲 Kocok Dadu</button>
+                <div class="dice-wrapper" id="dice-wrapper">
+                    <div class="dice" id="dice-visual">⚀</div>
+                </div>
+            </div>
+            
+            <p id="log" style="font-size: 0.85rem; color: #475569; margin-top: 15px; border-top: 1px solid #eee; padding-top: 10px; width: 100%; min-height: 45px;"></p>
+        </div>
+    </div>
+
+    <script>
+        const boardSize = 20;
+        const boardEl = document.getElementById('board');
+        const players = [{ pos: 1, id: 'p1-pawn' }, { pos: 1, id: 'p2-pawn' }];
+        let currentPlayerIndex = 0;
+
+        // Tangga dan Ular (Khusus Papan 20)
+        const portals = { 3: 11, 8: 14, 13: 4, 18: 7 };
+
+        // Database 40 Soal yang Anda berikan
+        const MASTER_QUESTIONS = [
+            { q: "Apa yang dimaksud dengan konektivitas antarruang dan waktu?", a: "Hubungan antara satu tempat dengan tempat lain yang dipengaruhi oleh faktor ruang dan waktu", options: ["Hubungan antara satu tempat dengan tempat lain yang dipengaruhi oleh faktor ruang dan waktu", "Perpindahan barang dari satu negara ke negara lain", "Interaksi antarmanusia di masa lampau", "Kondisi di mana sumber daya alam semakin langka"] },
+            { q: "Berikut ini yang bukan merupakan unsur dari ruang adalah...", a: "Cuaca", options: ["Letak/lokasi", "Jarak", "Cuaca", "Batas wilayah"] },
+            { q: "Kondisi di mana dua wilayah saling membutuhkan karena memiliki kelebihan dan kekurangan yang berbeda disebut...", a: "Complementarity", options: ["Intervening Opportunity", "Complementarity", "Transferability", "Konektivitas"] },
+            { q: "Secara geografis, Indonesia terletak di antara dua benua, yaitu...", a: "Asia dan Australia", options: ["Asia dan Eropa", "Asia dan Afrika", "Asia dan Australia", "Australia dan Amerika"] },
+            { q: "Letak astronomis Indonesia adalah...", a: "6° LU – 11° LS dan 95° BT – 141° BT", options: ["6° LU – 11° LS dan 95° BT – 141° BT", "6° LU – 11° LU dan 95° BB – 141° BT", "11° LU – 6° LS dan 95° BT – 141° BT", "6° LS – 11° LS dan 95° BB – 141° BB"] },
+            { q: "Pembagian waktu di Indonesia akibat letak astronomis terbagi menjadi tiga zona, kecuali...", a: "WIA", options: ["WIB", "WITA", "WIT", "WIA"] },
+            { q: "Iklim di Indonesia yang ditandai dengan suhu hangat dan curah hujan tinggi sepanjang tahun adalah...", a: "Iklim Tropis", options: ["Iklim Tropis", "Iklim Subtropis", "Iklim Musim (Muson)", "Iklim Laut"] },
+            { q: "Berapa persentase penduduk Indonesia yang terkonsentrasi di Pulau Jawa?", a: "60%", options: ["40%", "50%", "60%", "70%"] },
+            { q: "Agama yang dianut oleh mayoritas penduduk Indonesia (±86%) adalah...", a: "Islam", options: ["Kristen Protestan", "Katolik", "Hindu", "Islam"] },
+            { q: "Kerja sama yang dijalin antara dua negara disebut kerja sama...", a: "Bilateral", options: ["Regional", "Bilateral", "Multilateral", "Internasional"] },
+            { q: "Organisasi kerja sama regional di kawasan Asia Tenggara yang didirikan pada tahun 1967 adalah...", a: "ASEAN", options: ["PBB", "WTO", "ASEAN", "IMF"] },
+            { q: "Dua syarat utama terjadinya interaksi sosial adalah...", a: "Kontak sosial dan komunikasi", options: ["Kontak sosial dan komunikasi", "Imitasi dan sugesti", "Simpati dan empati", "Asimilasi dan akomodasi"] },
+            { q: "Peleburan dua budaya menjadi satu budaya baru disebut...", a: "Asimilasi", options: ["Akulturasi", "Asimilasi", "Akomodasi", "Kompetisi"] },
+            { q: "Bentuk interaksi sosial disosiatif berupa pertentangan terbuka akibat perbedaan kepentingan adalah...", a: "Konflik", options: ["Kompetisi", "Kontravensi", "Konflik", "Kerja sama"] },
+            { q: "Pihak yang menerima pesan dalam proses komunikasi disebut...", a: "Komunikan", options: ["Komunikator", "Komunikan", "Media", "Umpan Balik (Feedback)"] },
+            { q: "Proses sosialisasi yang terjadi pertama kali saat anak kecil belajar dari keluarga tentang nilai dan norma dasar disebut sosialisasi...", a: "Primer", options: ["Primer", "Sekunder", "Tersier", "Represif"] },
+            { q: "Agen sosialisasi yang pertama dan utama dalam membentuk kepribadian dasar anak adalah...", a: "Keluarga", options: ["Sekolah", "Teman sebaya (Peer Group)", "Media massa", "Keluarga"] },
+            { q: "Lembaga sosial yang memiliki fungsi reproduksi, afeksi, dan proteksi adalah...", a: "Lembaga Keluarga", options: ["Lembaga Agama", "Lembaga Pendidikan", "Lembaga Keluarga", "Lembaga Ekonomi"] },
+            { q: "Mengatur kekuasaan dan pemerintahan merupakan fungsi dari...", a: "Lembaga Politik", options: ["Lembaga Hukum", "Lembaga Politik", "Lembaga Ekonomi", "Lembaga Pendidikan"] },
+            { q: "Faktor internal penyebab terjadinya perubahan sosial dalam masyarakat, kecuali...", a: "Pengaruh kebudayaan asing", options: ["Pertambahan penduduk", "Penemuan dan inovasi baru", "Konflik dalam masyarakat", "Pengaruh kebudayaan asing"] },
+            { q: "Budaya lokal yang dapat terancam oleh budaya global (westernisasi) merupakan dampak dari...", a: "Globalisasi", options: ["Globalisasi", "Evolusi", "Revolusi", "Dinamika Kelompok"] },
+            { q: "Kondisi di mana sumber daya yang tersedia lebih sedikit dibanding kebutuhan manusia yang tidak terbatas disebut...", a: "Kelangkaan", options: ["Kemiskinan", "Kelangkaan", "Inflasi", "Defisit"] },
+            { q: "Nilai dari alternatif terbaik yang dikorbankan ketika seseorang membuat suatu keputusan disebut...", a: "Biaya Peluang (Opportunity Cost)", options: ["Biaya Produksi", "Biaya Peluang (Opportunity Cost)", "Laba Maksimal", "Harga Keseimbangan"] },
+            { q: "Kegiatan menghasilkan atau menambah nilai guna suatu barang/jasa disebut...", a: "Produksi", options: ["Konsumsi", "Distribusi", "Produksi", "Investasi"] },
+            { q: "Berikut ini yang bukan termasuk ke dalam faktor produksi adalah...", a: "Faktor Konsumsi", options: ["Faktor Alam", "Faktor Tenaga Kerja", "Faktor Modal", "Faktor Konsumsi"] },
+            { q: "Pelaku ekonomi yang berperan sebagai pemilik faktor produksi (tenaga kerja, tanah, modal) adalah...", a: "Rumah Tangga Konsumen (RTK)", options: ["Rumah Tangga Konsumen (RTK)", "Rumah Tangga Produsen (RTP)", "Pemerintah", "Masyarakat Luar Negeri"] },
+            { q: "Bunyi Hukum Permintaan adalah jika harga naik, maka...", a: "Jumlah yang diminta turun", options: ["Jumlah yang diminta naik", "Jumlah yang diminta turun", "Jumlah yang ditawarkan turun", "Jumlah yang ditawarkan tetap"] },
+            { q: "Bunyi Hukum Penawaran adalah jika harga naik, maka...", a: "Jumlah yang ditawarkan naik", options: ["Jumlah yang ditawarkan naik", "Jumlah yang ditawarkan turun", "Jumlah yang diminta naik", "Harga keseimbangan turun"] },
+            { q: "Titik di mana jumlah barang yang diminta sama dengan jumlah barang yang ditawarkan disebut...", a: "Harga Keseimbangan (Equilibrium Price)", options: ["Pasar Monopoli", "Harga Keseimbangan (Equilibrium Price)", "Inflasi", "Defisit"] },
+            { q: "Pasar yang hanya dikuasai oleh satu penjual saja disebut pasar...", a: "Monopoli", options: ["Persaingan Sempurna", "Monopoli", "Oligopoli", "Monopolistik"] },
+            { q: "Kenaikan harga barang dan jasa secara umum dan terus-menerus dalam jangka waktu tertentu disebut...", a: "Inflasi", options: ["Deflasi", "Inflasi", "Hiperinflasi", "Kemiskinan"] },
+            { q: "Inflasi yang disebabkan oleh tingginya permintaan masyarakat yang melebihi kapasitas produksi disebut...", a: "Demand-Pull Inflation", options: ["Cost-Push Inflation", "Demand-Pull Inflation", "Built-In Inflation", "Hyper Inflation"] },
+            { q: "Lembaga keuangan yang bertugas mengatur kebijakan moneter dan menstabilkan nilai rupiah adalah...", a: "Bank Sentral (Bank Indonesia)", options: ["Bank Umum", "Otoritas Jasa Keuangan (OJK)", "Bank Sentral (Bank Indonesia)", "Bank Syariah"] },
+            { q: "Berikut ini yang merupakan fungsi asli dari uang adalah...", a: "Alat tukar dan alat satuan hitung", options: ["Alat pembayaran dan penyimpan kekayaan", "Alat tukar dan alat satuan hitung", "Alat pemindah kekayaan dan pembentuk modal", "Alat tukar dan alat pembayaran utang"] },
+            { q: "Uang yang disimpan di bank dan bisa ditarik melalui cek atau transfer disebut...", a: "Uang Giral", options: ["Uang Kartal", "Uang Giral", "Uang Elektronik", "Uang Komoditas"] },
+            { q: "Dalam aturan manajemen keuangan pribadi 50/30/20, alokasi sebesar 50% ditujukan untuk...", a: "Kebutuhan pokok", options: ["Keinginan", "Tabungan", "Investasi", "Kebutuhan pokok"] },
+            { q: "Apabila belanja negara lebih besar dari pendapatan negara, maka kondisi APBN disebut...", a: "Defisit", options: ["Surplus", "Defisit", "Seimbang", "Inflasi"] },
+            { q: "Lembaga yang menjamin simpanan nasabah di bank hingga maksimal Rp 2 miliar adalah...", a: "LPS", options: ["OJK", "LPS", "BPJS", "BI"] },
+            { q: "Indikator untuk mengukur tingkat ketimpangan distribusi pendapatan dalam masyarakat adalah...", a: "Gini Ratio", options: ["Pendapatan Per Kapita", "IPM (Indeks Pembangunan Manusia)", "Gini Ratio", "Angka Kemiskinan"] },
+            { q: "Bantuan tunai dari pemerintah yang ditujukan khusus untuk keluarga miskin disebut program...", a: "PKH", options: ["BPJS", "KIP", "BLT", "PKH"] }
+        ];
+
+        let availableQuestions = [];
+        const diceFaces = ['⚀', '⚁', '⚂'];
+
+        function resetQuestionPool() {
+            availableQuestions = [...MASTER_QUESTIONS];
+            updateQuestionCountUI();
+        }
+
+        function updateQuestionCountUI() {
+            document.getElementById('q-count').innerText = `Questions in pool: ${availableQuestions.length}`;
+        }
+
+        function initBoard() {
+            boardEl.innerHTML = '';
+            for (let i = 20; i >= 1; i--) {
+                const cell = document.createElement('div');
+                cell.className = 'cell';
+                cell.id = `cell-${i}`;
+                if (portals[i]) {
+                    cell.classList.add(portals[i] > i ? 'special-up' : 'special-down');
+                    cell.innerHTML = `${i}<br><small>${portals[i] > i ? '▲' : '▼'}</small>`;
+                } else {
+                    cell.innerText = i;
+                }
+                boardEl.appendChild(cell);
+            }
+            const p1Pawn = document.createElement('div');
+            p1Pawn.className = 'pawn'; p1Pawn.id = 'p1-pawn';
+            const p2Pawn = document.createElement('div');
+            p2Pawn.className = 'pawn'; p2Pawn.id = 'p2-pawn';
+            document.body.appendChild(p1Pawn);
+            document.body.appendChild(p2Pawn);
+        }
+
+        function updatePawnPositions() {
+            players.forEach((p, index) => {
+                const cell = document.getElementById(`cell-${p.pos}`);
+                const rect = cell.getBoundingClientRect();
+                const pawn = document.getElementById(p.id);
+                const centerX = rect.left + window.scrollX + (rect.width / 2);
+                const centerY = rect.top + window.scrollY + (rect.height / 2);
+                const offset = index === 0 ? -12 : 12;
+                pawn.style.top = `${centerY}px`;
+                pawn.style.left = `${centerX + offset}px`;
+            });
+        }
+
+        const startBtn = document.getElementById('start-btn');
+        const questionBox = document.getElementById('question-box');
+        const optionsContainer = document.getElementById('options-container');
+        const diceZone = document.getElementById('dice-zone');
+        const diceWrapper = document.getElementById('dice-wrapper');
+        const diceVisual = document.getElementById('dice-visual');
+        const qText = document.getElementById('question-text');
+        const rollBtn = document.getElementById('roll-btn');
+        const log = document.getElementById('log');
+
+        let currentQuestion = null;
+
+        startBtn.onclick = () => {
+            if (availableQuestions.length === 0) resetQuestionPool();
+
+            const randomIndex = Math.floor(Math.random() * availableQuestions.length);
+            currentQuestion = availableQuestions.splice(randomIndex, 1)[0];
+            updateQuestionCountUI();
+
+            qText.innerText = currentQuestion.q;
+            optionsContainer.innerHTML = '';
+            
+            // Randomize options order
+            const shuffledOptions = [...currentQuestion.options].sort(() => Math.random() - 0.5);
+            
+            shuffledOptions.forEach(opt => {
+                const btn = document.createElement('button');
+                btn.className = 'option-btn';
+                btn.innerText = opt;
+                btn.onclick = () => handleAnswer(opt);
+                optionsContainer.appendChild(btn);
+            });
+
+            questionBox.classList.remove('hidden');
+            startBtn.parentElement.classList.add('hidden');
+            log.innerText = "Select the correct answer...";
+        };
+
+        function handleAnswer(selected) {
+            questionBox.classList.add('hidden');
+            if (selected === currentQuestion.a) {
+                diceZone.classList.remove('hidden');
+                rollBtn.classList.remove('hidden');
+                diceWrapper.style.display = 'none';
+                log.innerText = "Correct! Authorization successful.";
+            } else {
+                log.innerText = `Wrong! Correct answer was: ${currentQuestion.a}. Next player!`;
+                startBtn.parentElement.classList.remove('hidden');
+                nextTurn();
+            }
+        }
+
+        rollBtn.onclick = () => {
+            rollBtn.classList.add('hidden');
+            diceWrapper.style.display = 'block';
+            diceVisual.classList.add('rolling');
+            log.innerText = "Rolling...";
+
+            const finalRoll = Math.floor(Math.random() * 3) + 1;
+            let shuffle = setInterval(() => {
+                diceVisual.innerText = diceFaces[Math.floor(Math.random() * 3)];
+            }, 80);
+
+            setTimeout(() => {
+                clearInterval(shuffle);
+                diceVisual.classList.remove('rolling');
+                diceVisual.innerText = diceFaces[finalRoll - 1];
+                log.innerText = `Rolled a ${finalRoll}. Applying movement...`;
+
+                setTimeout(() => movePlayer(finalRoll), 600);
+            }, 800);
+        };
+
+        function movePlayer(steps) {
+            const player = players[currentPlayerIndex];
+            player.pos += steps;
+
+            if (player.pos >= 20) {
+                player.pos = 20;
+                updatePawnPositions();
+                setTimeout(() => { alert(`Player ${currentPlayerIndex + 1} Wins!`); location.reload(); }, 300);
+                return;
+            }
+
+            updatePawnPositions();
+            
+            setTimeout(() => {
+                if (portals[player.pos]) {
+                    log.innerText = `Landed on ${player.pos}. Porting to ${portals[player.pos]}!`;
+                    player.pos = portals[player.pos];
+                    updatePawnPositions();
+                } else {
+                    log.innerText = `Landed on ${player.pos}. Safe zone.`;
+                }
+                diceZone.classList.add('hidden');
+                startBtn.parentElement.classList.remove('hidden');
+                nextTurn();
+            }, 600);
+        }
+
+        function nextTurn() {
+            currentPlayerIndex = (currentPlayerIndex + 1) % players.length;
+            const marker = currentPlayerIndex === 0 ? "🔵" : "🔴";
+            const statusEl = document.getElementById('status');
+            statusEl.innerText = `${marker} Player ${currentPlayerIndex + 1}'s Turn`;
+            statusEl.style.color = currentPlayerIndex === 0 ? 'var(--primary)' : 'var(--danger)';
+        }
+
+        window.onload = () => {
+            initBoard();
+            resetQuestionPool();
+            setTimeout(updatePawnPositions, 100); 
+        };
+        window.onresize = updatePawnPositions;
+    </script>
+</body>
+</html>
